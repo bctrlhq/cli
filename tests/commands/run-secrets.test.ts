@@ -5,7 +5,7 @@ import { createSecretsRunCommand, envName, type ChildSpawner } from '../../src/c
 import { createMockApiClient, createTestFactory, type ApiCall } from '../helpers/factory.js';
 import { createMemoryIO } from '../helpers/io.js';
 
-/** A client whose list returns two secrets and whose reveal answers per path. */
+/** A client whose list returns two secrets and whose reveal answers per ID. */
 function secretsClient(calls: ApiCall[]): BctrlApiClient {
   const base = createMockApiClient(calls);
   return {
@@ -14,10 +14,9 @@ function secretsClient(calls: ApiCall[]): BctrlApiClient {
       calls.push({ method: 'get', path, options });
       return {
         data: [
-          { id: 'sec_u1234567890123456789012', path: 'prod/app/db/url', type: 'value' },
-          { id: 'sec_u1234567890123456789013', path: 'prod/app/github', type: 'login' },
+          { id: 'sec_u1234567890123456789012', name: 'prod/app/db/url', type: 'value' },
+          { id: 'sec_u1234567890123456789013', name: 'prod/app/github', type: 'login' },
         ],
-        folders: [],
         nextCursor: null,
       } as T;
     },
@@ -58,7 +57,7 @@ test('run reveals the prefix and hands the values to the child environment only'
   assert.deepEqual(calls[0], {
     method: 'get',
     path: '/secrets',
-    options: { query: { prefix: 'prod/app/', limit: 200 }, headers: { 'BCTRL-Version': '2026-10-03' } },
+    options: { query: { prefix: 'prod/app/', limit: 200 } },
   });
   assert.deepEqual(
     calls.slice(1).map((call) => call.path),
@@ -74,7 +73,7 @@ test('run reveals the prefix and hands the values to the child environment only'
   assert.doesNotMatch(io.stdout() + io.stderr(), /secret|hunter2/);
 });
 
-test('environment names come from the path below the prefix', () => {
+test('environment names come from the name below the prefix', () => {
   assert.equal(envName('db/url'), 'DB_URL');
   assert.equal(envName('stripe-key'), 'STRIPE_KEY');
   assert.equal(envName('API_KEY'), 'API_KEY');

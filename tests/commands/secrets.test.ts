@@ -10,23 +10,23 @@ import { createMockApiClient, createTestFactory, type ApiCall } from '../helpers
 import { createMemoryIO } from '../helpers/io.js';
 
 const secret = 'sec_u1234567890123456789012';
-function buildCommand(calls: ApiCall[], response: unknown = { id: secret, path: 'prod/api', version: 1 }) {
+function buildCommand(calls: ApiCall[], response: unknown = { id: secret, name: 'prod/api' }) {
   const io = createMemoryIO();
   const command = createRootCommand(createTestFactory({ io, apiClient: createMockApiClient(calls, response) }));
   return { command, io };
 }
 
-test('secrets list filters paths without turning them into identifiers', async () => {
+test('secrets list filters names without turning them into identifiers', async () => {
   const calls: ApiCall[] = [];
-  await buildCommand(calls).command.parseAsync(['secrets', 'list', '--prefix', 'prod/', '--delimiter', '/', '--limit', '10', '--type', 'login'], { from: 'user' });
-  assertApiCalls(calls, [{ method: 'get', path: '/secrets', options: { query: { prefix: 'prod/', delimiter: '/', limit: 10, type: 'login' } } }]);
+  await buildCommand(calls).command.parseAsync(['secrets', 'list', '--prefix', 'prod/', '--limit', '10', '--type', 'login'], { from: 'user' });
+  assertApiCalls(calls, [{ method: 'get', path: '/secrets', options: { query: { prefix: 'prod/', limit: 10, type: 'login' } } }]);
 });
 
 test('secrets create reads write-only values from a JSON file and prints metadata', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'bctrl-secret-input-'));
   try {
     const file = join(dir, 'secret.json');
-    const body = { path: 'prod/github/bot', type: 'login', password: 'hunter2', username: 'bot', origins: ['https://github.com'] };
+    const body = { name: 'prod/github/bot', type: 'login', password: 'hunter2', username: 'bot', origins: ['https://github.com'] };
     await writeFile(file, JSON.stringify(body));
     const calls: ApiCall[] = [];
     const { command, io } = buildCommand(calls);
@@ -42,23 +42,21 @@ test('secrets create rejects an incomplete body before sending a request', async
   assert.equal(calls.length, 0);
 });
 
-test('secret updates, deletion, reveal and history address stable IDs', async () => {
+test('secret updates, deletion and reveal address stable IDs', async () => {
   const calls: ApiCall[] = [];
   for (const args of [
-    ['secrets', 'update', secret, '--body', '{"label":"Renamed"}', '--if-match', '"3"'],
+    ['secrets', 'update', secret, '--body', '{"type":"value","name":"prod/renamed"}'],
     ['secrets', 'delete', secret, '--yes'],
-    ['secrets', 'reveal', secret, '--version', '2'],
-    ['secrets', 'versions', secret, '--limit', '5'],
+    ['secrets', 'reveal', secret],
   ]) await buildCommand(calls).command.parseAsync(args, { from: 'user' });
   assertApiCalls(calls, [
-    { method: 'patch', path: '/secrets/' + secret, options: { body: { label: 'Renamed' }, headers: { 'If-Match': '"3"' } } },
+    { method: 'patch', path: '/secrets/' + secret, options: { body: { type: 'value', name: 'prod/renamed' } } },
     { method: 'delete', path: '/secrets/' + secret, options: {} },
-    { method: 'post', path: '/secrets/' + secret + '/reveal', options: { body: { version: 2 } } },
-    { method: 'get', path: '/secrets/' + secret + '/versions', options: { query: { limit: 5 } } },
+    { method: 'post', path: '/secrets/' + secret + '/reveal', options: {} },
   ]);
 });
 
-test('secrets import creates each .env value under its path prefix', async () => {
+test('secrets import creates each .env value under its name prefix', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'bctrl-secrets-'));
   try {
     const file = join(dir, '.env');
@@ -67,8 +65,8 @@ test('secrets import creates each .env value under its path prefix', async () =>
     const { command, io } = buildCommand(calls);
     await command.parseAsync(['secrets', 'import', file, '--prefix', 'prod/app/'], { from: 'user' });
     assert.deepEqual(calls.map(call => [call.method, call.path, (call.options as { body: unknown }).body]), [
-      ['post', '/secrets', { path: 'prod/app/DB_URL', type: 'value', value: 'postgres://x' }],
-      ['post', '/secrets', { path: 'prod/app/API_KEY', type: 'value', value: 'abc' }],
+      ['post', '/secrets', { name: 'prod/app/DB_URL', type: 'value', value: 'postgres://x' }],
+      ['post', '/secrets', { name: 'prod/app/API_KEY', type: 'value', value: 'abc' }],
     ]);
     assert.match(io.stderr(), /Imported 2 secrets under prod\/app\//);
     assert.doesNotMatch(io.stdout() + io.stderr(), /postgres:\/\/x|abc/);

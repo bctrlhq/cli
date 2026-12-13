@@ -5,7 +5,7 @@ import { createRootCommand } from '../../src/root.js';
 import { createMockApiClient, createTestFactory, type ApiCall } from '../helpers/factory.js';
 import { createMemoryIO } from '../helpers/io.js';
 
-test('file list maps --space to v1 spaceId query', async () => {
+test('file list maps filters to the query', async () => {
   const calls: ApiCall[] = [];
   const io = createMemoryIO();
   const command = createRootCommand(
@@ -15,7 +15,7 @@ test('file list maps --space to v1 spaceId query', async () => {
     })
   );
 
-  await command.parseAsync(['files', 'list', '--space-id', 'sp_test', '--prefix', 'runs/', '--limit', '10'], {
+  await command.parseAsync(['files', 'list', '--session-id', 'ses_test', '--prefix', 'runs/', '--limit', '10'], {
     from: 'user',
   });
 
@@ -25,7 +25,7 @@ test('file list maps --space to v1 spaceId query', async () => {
       path: '/files',
       options: {
         query: {
-          spaceId: 'sp_test',
+          sessionId: 'ses_test',
           prefix: 'runs/',
           limit: 10,
         },

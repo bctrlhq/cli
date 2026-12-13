@@ -28,11 +28,12 @@ export function multipartOperation(operation: ApiOperation): boolean {
   return operation.requestContentTypes.includes('multipart/form-data');
 }
 
+/** An operation whose request body is the raw bytes of one file. */
+export function binaryUploadOperation(operation: ApiOperation): boolean {
+  return operation.requestContentTypes.includes('application/octet-stream');
+}
+
 export function operationPath(operation: ApiOperation, input: Record<string, unknown>): string {
   const route = CLI_OPENAPI_ROUTES[operation.operationId];
-  return route.path.replace(/\{([^}]+)\}/g, (_match, key: string) => {
-    const value = String(input[key]);
-    const wildcard = 'wildcard' in route && route.wildcard === key;
-    return wildcard ? value.split('/').map(encodeURIComponent).join('/') : encodeURIComponent(value);
-  });
+  return route.path.replace(/\{([^}]+)\}/g, (_match, key: string) => encodeURIComponent(String(input[key])));
 }

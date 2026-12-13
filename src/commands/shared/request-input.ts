@@ -12,7 +12,7 @@ const validators = new Map<string, ValidateFunction>();
 
 export const flagName = (name: string): string => name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 export const optionName = (name: string): string => name.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
-const reservedFlags = new Set(['space', 'subaccount-id', 'api-version', 'idempotency-key', 'query', 'params',
+const reservedFlags = new Set(['idempotency-key', 'query', 'params',
   'headers', 'body', 'fields', 'file', 'out', 'yes', 'json', 'jq', 'template', 'timeout-ms', 'max-events', 'if-match', 'last-event-id', 'open', 'output']);
 export const queryFlag = (name: string): string => {
   const flag = flagName(name);
@@ -79,16 +79,12 @@ export async function buildRequestInput(
   if (Object.keys(query).length || properties.query?.required?.length) input.query = query;
   const headers = typeof options.headers === 'string'
     ? object(await readInput(options.headers, io, '--headers'), '--headers') : {};
-  // Pin the contract even when a key was created against an earlier release.
-  input.headers = { 'BCTRL-Version': '2026-10-03', ...headers };
   for (const [option, header] of Object.entries({
-    apiVersion: 'BCTRL-Version', space: 'BCTRL-Space',
-    subaccountId: 'BCTRL-Subaccount-Id', idempotencyKey: 'Idempotency-Key',
-    ifMatch: 'If-Match', lastEventId: 'Last-Event-ID',
-    bctrlSpace: 'BCTRL-Space', bctrlSubaccountId: 'BCTRL-Subaccount-Id',
+    idempotencyKey: 'Idempotency-Key', ifMatch: 'If-Match', lastEventId: 'Last-Event-ID',
   })) {
-    if (typeof options[option] === 'string') (input.headers as Record<string, unknown>)[header] = options[option];
+    if (typeof options[option] === 'string') headers[header] = options[option];
   }
+  if (Object.keys(headers).length > 0) input.headers = headers;
   for (const name of ['body', 'fields']) {
     if (typeof options[name] === 'string') input[name] = await readInput(options[name], io, `--${name}`);
   }
@@ -102,8 +98,6 @@ export async function buildRequestInput(
     if (typeof options.timeoutMs === 'string') input.timeoutMs = scalar(options.timeoutMs, properties.timeoutMs);
     if (typeof options.maxEvents === 'string') input.maxEvents = scalar(options.maxEvents, properties.maxEvents);
   }
-  // Validate multipart presence without reading/duplicating potentially large files.
-  if (typeof options.file === 'string' && properties.fileBase64) input.fileBase64 = '';
   validateRequest(operation, input);
   return input;
 }

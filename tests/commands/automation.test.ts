@@ -20,123 +20,80 @@ function buildCommand(calls: ApiCall[]) {
   return command;
 }
 
-test('automation commands map to the canonical tools, tasks, conversations, and trace routes', async () => {
+test('automation commands map to the tool call, task, conversation and event routes', async () => {
   const calls: ApiCall[] = [];
-
   await buildCommand(calls).parseAsync(
-    ['tools', 'calls', 'create', 'stagehand.act', '--body', '{"input":{"instruction":"Continue"},"runtimeId":"br_u1234567890123456789012"}'],
+    ['toolCalls', 'create', '--body', '{"tool":"stagehand.act","input":{"instruction":"Continue"},"runtimeId":"br_u1234567890123456789012"}'],
     { from: 'user' }
   );
-  await buildCommand(calls).parseAsync(
-    ['tools', 'calls', 'create', 'captcha.solve', '--body', '{"input":{},"runtimeId":"br_u1234567890123456789012"}'],
-    { from: 'user' }
-  );
-  await buildCommand(calls).parseAsync(
-    [
-      'tools',
-      'calls',
-      'create',
-      'code.execute',
-      '--body',
-      '{"input":{"source":"export default async () => ({ ok: true });"}}',
-    ],
-    { from: 'user' }
-  );
-  await buildCommand(calls).parseAsync(
-    ['tasks', 'create', '--body', '{"agent":"agt_1","input":"Complete checkout"}'],
-    { from: 'user' }
-  );
-  await buildCommand(calls).parseAsync(
-    ['conversations', 'update', 'conv_u1234567890123456789012', '--body', '{}'],
-    { from: 'user' }
-  );
-  await buildCommand(calls).parseAsync(['runs', 'trace', 'list', 'run_u1234567890123456789012'], { from: 'user' });
-  // A Run's events are the one Event log filtered by run.
-  await buildCommand(calls).parseAsync(['events', 'list', '--query', '{"run":"run_u1234567890123456789012"}'], { from: 'user' });
-
-  assert.deepEqual(
-    calls.map(({ method, path }) => `${method} ${path}`),
-    [
-      'post /tools/stagehand.act/calls',
-      'post /tools/captcha.solve/calls',
-      'post /tools/code.execute/calls',
-      'post /tasks',
-      'patch /conversations/conv_u1234567890123456789012',
-      'get /runs/run_u1234567890123456789012/trace',
-      'get /events',
-    ]
-  );
-  // The browser is a body field; the old BCTRL-Runtime-Id header is gone.
-  const options = calls.map((call) => call.options as { headers?: Record<string, string>; body?: Record<string, unknown> } | undefined);
-  assert.equal(options[0]?.headers?.['BCTRL-Runtime-Id'], undefined);
+  await buildCommand(calls).parseAsync(['tasks', 'create', '--body', '{"agentId":"agt_u1234567890123456789012","input":"Complete checkout"}'], { from: 'user' });
+  await buildCommand(calls).parseAsync(['tasks', 'sendMessage', 'task_1', '--text', 'Use the saved card'], { from: 'user' });
+  await buildCommand(calls).parseAsync(['toolCalls', 'respond', 'tc_1', '--body', '{"approved":true}'], { from: 'user' });
+  await buildCommand(calls).parseAsync(['conversations', 'update', 'conv_u1234567890123456789012', '--body', '{"title":"Checkout"}'], { from: 'user' });
+  await buildCommand(calls).parseAsync(['events', 'list', '--task-id', 'task_1'], { from: 'user' });
+  assert.deepEqual(calls.map(({ method, path }) => `${method} ${path}`), [
+    'post /tool-calls',
+    'post /tasks',
+    'post /tasks/task_1/messages',
+    'post /tool-calls/tc_1/respond',
+    'patch /conversations/conv_u1234567890123456789012',
+    'get /events',
+  ]);
+  const options = calls.map((call) => call.options as { headers?: Record<string, string>; body?: Record<string, unknown>; query?: Record<string, unknown> } | undefined);
   assert.equal(options[0]?.body?.runtimeId, 'br_u1234567890123456789012');
-  assert.equal(options[2]?.body?.runtimeId, undefined);
-  assert.deepEqual(options[3]?.body, { agent: 'agt_1', input: 'Complete checkout' });
-  assert.equal((options[6] as { query?: Record<string, unknown> } | undefined)?.query?.run, 'run_u1234567890123456789012');
-  const root = buildCommand([]);
-  assert.equal(root.commands.find((command) => command.name() === 'tools')?.commands.some((command) => command.name() === 'call'), false);
+  assert.deepEqual(options[1]?.body, { agentId: 'agt_u1234567890123456789012', input: 'Complete checkout' });
+  assert.deepEqual(options[2]?.body, { text: 'Use the saved card' });
+  assert.deepEqual(options[3]?.body, { approved: true });
+  assert.equal(options[5]?.query?.taskId, 'task_1');
 });
 
-test('async commands send bounded waits in the query and print 202 handles', async () => {
+test('async commands send bounded waits in the query', async () => {
   const calls: ApiCall[] = [];
   await buildCommand(calls).parseAsync(['browsers', 'start', 'br_1'], { from: 'user' });
-  await buildCommand(calls).parseAsync(['browsers', 'get', 'br_1', '--wait', '60'], { from: 'user' });
-  await buildCommand(calls).parseAsync(['tool-calls', 'result', 'tc_u1234567890123456789012', '--wait', '1'], { from: 'user' });
-  await buildCommand(calls).parseAsync(['tasks', 'get', 'task_u1234567890123456789012', '--wait', '60'], { from: 'user' });
+  await buildCommand(calls).parseAsync(['browsers', 'get', 'br_1', '--wait', '55'], { from: 'user' });
+  await buildCommand(calls).parseAsync(['toolCalls', 'get', 'tc_u1234567890123456789012', '--wait', '1'], { from: 'user' });
+  await buildCommand(calls).parseAsync(['tasks', 'get', 'task_u1234567890123456789012', '--wait', '0'], { from: 'user' });
   await buildCommand(calls).parseAsync(['tasks', 'cancel', 'task_u1234567890123456789012'], { from: 'user' });
   assert.deepEqual(calls.map(({ method, path }) => `${method} ${path}`), [
-    'post /browsers/br_1/start', 'get /browsers/br_1', 'get /tool-calls/tc_u1234567890123456789012/result',
+    'post /browsers/br_1/start', 'get /browsers/br_1', 'get /tool-calls/tc_u1234567890123456789012',
     'get /tasks/task_u1234567890123456789012', 'post /tasks/task_u1234567890123456789012/cancel',
   ]);
   const options = calls.map((call) => call.options as { query?: { wait?: number }; body?: unknown });
-  assert.deepEqual(options.slice(0, 4).map((option) => option.query?.wait), [undefined, 60, 1, 60]);
-  assert.deepEqual(options[0]?.body, {});
+  assert.deepEqual(options.slice(0, 4).map((option) => option.query?.wait), [undefined, 55, 1, 0]);
   const count = calls.length;
-  for (const wait of ['-1', '61', '0.5', 'abc']) {
+  for (const wait of ['-1', '56', '0.5', 'abc']) {
     await assert.rejects(buildCommand(calls).parseAsync(['browsers', 'get', 'br_1', '--wait', wait], { from: 'user' }));
   }
   assert.equal(calls.length, count);
 });
 
-test('locations list sends pagination and catalog ordering to the discovery route', async () => {
+test('proxy locations list sends pagination to its route', async () => {
   const calls: ApiCall[] = [];
-  await buildCommand(calls).parseAsync(
-    ['locations', 'list', '--limit', '1', '--cursor', 'next', '--query', '{"order":"asc"}'],
-    { from: 'user' }
-  );
-  assert.equal(calls[0]?.method, 'get');
-  assert.equal(calls[0]?.path, '/locations');
-  assert.deepEqual(calls[0]?.options, {
-    headers: { 'BCTRL-Version': '2026-10-03' },
-    query: { order: 'asc', limit: 1, cursor: 'next' },
-  });
+  await buildCommand(calls).parseAsync(['proxyLocations', 'list', '--limit', '1', '--cursor', 'next'], { from: 'user' });
+  assert.deepEqual(calls, [{ method: 'get', path: '/proxy-locations', options: { query: { limit: 1, cursor: 'next' } } }]);
 });
 
-test('browser commands expose the resource lifecycle, state discard and scoped Run history', async () => {
+test('browser commands expose the resource lifecycle and guarded stop', async () => {
   const calls: ApiCall[] = [];
   await buildCommand(calls).parseAsync(['browsers', 'list'], { from: 'user' });
   await buildCommand(calls).parseAsync(['browsers', 'create', '--body', '{"headless":true}', '--idempotency-key', 'create-1'], { from: 'user' });
   await buildCommand(calls).parseAsync(['browsers', 'get', 'name / encoded'], { from: 'user' });
   await buildCommand(calls).parseAsync(['browsers', 'update', 'br_1', '--body', '{"recording":false}'], { from: 'user' });
   await buildCommand(calls).parseAsync(['browsers', 'start', 'br_1'], { from: 'user' });
-  await buildCommand(calls).parseAsync(['browsers', 'stop', 'br_1', '--discard-state', 'true', '--idempotency-key', 'stop-1', '--yes'], { from: 'user' });
-  await buildCommand(calls).parseAsync(['browsers', 'runs', 'list', 'br_1', '--query', '{"status":"ended","include":"usage"}'], { from: 'user' });
-  await buildCommand(calls).parseAsync(['browsers', 'connections', 'revoke', 'br_1', '--idempotency-key', 'revoke-1', '--yes'], { from: 'user' });
+  await buildCommand(calls).parseAsync(['browsers', 'stop', 'br_1', '--discard-state', 'true', '--expected-session-id', 'ses_1', '--idempotency-key', 'stop-1'], { from: 'user' });
+  await buildCommand(calls).parseAsync(['sessions', 'list', '--runtime-id', 'br_1', '--status', 'stopped'], { from: 'user' });
   await buildCommand(calls).parseAsync(['browsers', 'delete', 'br_1', '--yes'], { from: 'user' });
   assert.deepEqual(calls.map(({ method, path }) => `${method} ${path}`), [
     'get /browsers', 'post /browsers', 'get /browsers/name%20%2F%20encoded',
     'patch /browsers/br_1', 'post /browsers/br_1/start', 'post /browsers/br_1/stop',
-    'get /browsers/br_1/runs', 'post /browsers/br_1/connections/revoke', 'delete /browsers/br_1',
+    'get /sessions', 'delete /browsers/br_1',
   ]);
   const options = calls.map((call) => call.options as { body?: unknown; headers?: Record<string,string>; query?: unknown });
   assert.deepEqual(options[1]?.body, { headless: true });
   assert.equal(options[1]?.headers?.['Idempotency-Key'], 'create-1');
   assert.deepEqual(options[3]?.body, { recording: false });
-  assert.deepEqual(options[4]?.body, {});
   assert.deepEqual(options[5]?.body, { discardState: true });
+  assert.deepEqual(options[5]?.query, { expectedSessionId: 'ses_1' });
   assert.equal(options[5]?.headers?.['Idempotency-Key'], 'stop-1');
-  assert.deepEqual(options[6]?.query, { status: 'ended', include: 'usage' });
-  assert.equal(options[7]?.headers?.['Idempotency-Key'], 'revoke-1');
-  const root = buildCommand([]);
-  assert.equal(root.commands.some((command) => command.name() === 'runtime'), false);
+  assert.deepEqual(options[6]?.query, { runtimeId: 'br_1', status: 'stopped' });
 });

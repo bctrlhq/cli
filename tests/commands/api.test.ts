@@ -23,11 +23,9 @@ function setup(input = '', response: unknown = { ok: true }) {
   configure(root);
   return { root, io, calls };
 }
-const headers = { 'BCTRL-Version': '2026-10-03' };
-
-test('all 198 public operations are callable and explain current inputs without loading auth', () => {
+test('every public operation is callable and explains its inputs without loading auth', () => {
   const { root } = setup();
-  assert.equal(API_OPERATIONS.length, 198);
+  assert.equal(API_OPERATIONS.length, Object.keys(CLI_OPENAPI_ROUTES).length);
   assert.deepEqual(API_OPERATIONS.map((o) => o.operationId).sort(), Object.keys(CLI_OPENAPI_ROUTES).sort());
   for (const operation of API_OPERATIONS) {
     let command = root;
@@ -40,72 +38,70 @@ test('all 198 public operations are callable and explain current inputs without 
     command.configureOutput({ writeOut: (value) => { help += value; } });
     command.outputHelp();
     assert.match(help, /Purpose:/, operation.operationId);
-    // Compile every production JSON Schema and enforce unknown-header rejection.
+    // Compile every production JSON Schema and reject an undeclared header.
     assert.throws(() => validateRequest(operation, { headers: { Authorization: 'injected' } }), /Invalid input/);
   }
-  assert.ok(!root.commands.some((c) => ['runtime', 'toolsets'].includes(c.name())));
 });
 
-test('space listing preserves explicit scope, pagination, and JSON field projection', async () => {
-  const { root, calls, io } = setup('', { data: [{ id: 'sp_test', name: 'test' }] });
-  await root.parseAsync(['spaces', 'list', '--limit', '5', '--cursor', 'next', '--subaccount-id', 'sub_test', '--json', 'id'], { from: 'user' });
-  assert.deepEqual(calls, [{ method: 'get', path: '/spaces', options: {
-    query: { limit: 5, cursor: 'next' }, headers: { ...headers, 'BCTRL-Subaccount-Id': 'sub_test' },
+test('lists send pagination and the subaccount filter as query, and project JSON fields', async () => {
+  const { root, calls, io } = setup('', { data: [{ id: 'br_test', name: 'test' }] });
+  await root.parseAsync(['browsers', 'list', '--limit', '5', '--cursor', 'next', '--subaccount-id', 'sub_test', '--json', 'id'], { from: 'user' });
+  assert.deepEqual(calls, [{ method: 'get', path: '/browsers', options: {
+    query: { limit: 5, cursor: 'next', subaccountId: 'sub_test' },
   } }]);
-  assert.deepEqual(JSON.parse(io.stdout()).data, [{ id: 'sp_test' }]);
+  assert.deepEqual(JSON.parse(io.stdout()).data, [{ id: 'br_test' }]);
 });
 
-test('browser startup does not inject server defaults and carries wait, space, retry key', async () => {
+test('browser create injects no server defaults and carries wait and the retry key', async () => {
   const { root, calls } = setup();
-  await root.parseAsync(['browsers', 'create', '--body', '{}', '--wait', '60', '--space', 'my-space', '--idempotency-key', 'create-1'], { from: 'user' });
+  await root.parseAsync(['browsers', 'create', '--body', '{}', '--wait', '30', '--idempotency-key', 'create-1'], { from: 'user' });
   assert.deepEqual(calls, [{ method: 'post', path: '/browsers', options: {
-    query: { wait: 60 }, body: {}, headers: { ...headers, 'BCTRL-Space': 'my-space', 'Idempotency-Key': 'create-1' },
+    query: { wait: 30 }, body: {}, headers: { 'Idempotency-Key': 'create-1' },
   } }]);
 });
 
-test('clipboard write sends PUT and keeps empty text intact', async () => {
-  const { root, calls } = setup();
-  await root.parseAsync(['browsers', 'computer', 'clipboard', 'write', 'browser/name', '--body', '{"text":""}'], { from: 'user' });
-  assert.deepEqual(calls, [{ method: 'put', path: '/browsers/browser%2Fname/computer/clipboard', options: { headers, body: { text: '' } } }]);
-});
-
-test('agent version path arguments are validated as integers', async () => {
-  const { root, calls } = setup();
-  await root.parseAsync(['agents', 'versions', 'get', 'my-agent', '2'], { from: 'user' });
-  assert.equal(calls[0].path, '/agents/my-agent/versions/2');
-  const invalid = setup();
-  await assert.rejects(invalid.root.parseAsync(['agents', 'versions', 'get', 'agent', 'banana'], { from: 'user' }), /Invalid input/);
-  assert.equal(invalid.calls.length, 0);
+test('path arguments are encoded and file writes send raw bytes with PUT', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'bctrl-cli-write-'));
+  try {
+    const file = join(directory, 'bytes.bin');
+    const bytes = new Uint8Array([0, 255, 1, 254]);
+    await writeFile(file, bytes);
+    const { root, calls } = setup();
+    await root.parseAsync(['browsers', 'fs', 'write', 'browser/name', '--path', '/tmp/a b.bin', '--file', file], { from: 'user' });
+    assert.equal(calls[0].method, 'put');
+    assert.equal(calls[0].path, '/browsers/browser%2Fname/fs/content');
+    const options = calls[0].options as { query: Record<string, unknown>; rawBody: Uint8Array };
+    assert.deepEqual(options.query, { path: '/tmp/a b.bin' });
+    assert.deepEqual(new Uint8Array(options.rawBody), bytes);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('tasks accept structured input and read request bodies from the injected stdin', async () => {
-  const body = { agent: 'assistant', input: [{ type: 'json', data: { answer: false } }] };
+  const body = { agentId: 'agt_u1234567890123456789012', input: 'Summarize' };
   const { root, calls } = setup(JSON.stringify(body));
   await root.parseAsync(['tasks', 'create', '--body', '-'], { from: 'user' });
-  assert.deepEqual(calls[0].options, { headers, body });
+  assert.deepEqual(calls[0].options, { body });
 });
 
-test('secret updates carry the version precondition, and streams accept a resume cursor', async () => {
-  const secret = setup();
-  await secret.root.parseAsync(['secrets', 'update', 'sec_uAAAAAAAAAAAAAAAAAAAAAA', '--body', '{"label":null}', '--if-match', '"3"'], { from: 'user' });
-  assert.deepEqual(secret.calls[0].options, { headers: { ...headers, 'If-Match': '"3"' }, body: { label: null } });
+test('event streams accept a resume cursor', async () => {
   const stream = setup();
   await stream.root.parseAsync(['events', 'stream', '--last-event-id', 'ev_previous'], { from: 'user' });
   assert.equal((stream.calls[0].options as { headers: Record<string, string> }).headers['Last-Event-ID'], 'ev_previous');
 });
 
-test('invalid selectors, extra fields, tuple lengths, and wait bounds fail before network access', async () => {
+test('invalid selectors, extra fields, item counts, and wait bounds fail before network access', async () => {
   for (const args of [
     ['browsers', 'create', '--body', '{"runtimeId":"retired"}'],
-    ['browsers', 'create', '--body', '{}', '--wait', '61'],
-    ['browsers', 'computer', 'move', 'browser', '--body', '{"coordinate":[1,2,3]}'],
-    ['browsers', 'computer', 'move', 'browser', '--body', '{"coordinate":[1]}'],
-    ['browsers', 'files', 'download', 'browser'],
+    ['browsers', 'create', '--body', '{}', '--wait', '56'],
+    ['browsers', 'computer', 'browser', '--body', '{"actions":[]}'],
+    ['browsers', 'fs', 'read', 'browser'],
     ['browsers', 'list', '--query', '{"bogus":true}'],
-    ['auth', 'whoami', '--headers', '{"Authorization":"override"}'],
+    ['me', 'get', '--query', '{"x":1}'],
   ]) {
     const { root, calls } = setup();
-    await assert.rejects(root.parseAsync(args, { from: 'user' }), /Invalid input/);
+    await assert.rejects(root.parseAsync(args, { from: 'user' }), /Invalid input|unknown option/);
     assert.equal(calls.length, 0, args.join(' '));
   }
 });
@@ -119,18 +115,18 @@ test('JSON parse errors never echo secrets', async () => {
   });
 });
 
-test('destructive commands require explicit confirmation before sending DELETE or revoke', async () => {
-  for (const args of [['browsers', 'delete', 'browser'], ['webhooks', 'rotate-secret', 'webhook']]) {
+test('destructive commands require explicit confirmation before sending DELETE', async () => {
+  for (const args of [['browsers', 'delete', 'browser'], ['webhooks', 'delete', 'webhook']]) {
     const missing = setup();
     await assert.rejects(missing.root.parseAsync(args, { from: 'user' }), /--yes/);
     assert.equal(missing.calls.length, 0);
     const confirmed = setup();
     await confirmed.root.parseAsync([...args, '--yes'], { from: 'user' });
-    assert.equal(confirmed.calls[0].method, args[1] === 'delete' ? 'delete' : 'post');
+    assert.equal(confirmed.calls[0].method, 'delete');
   }
 });
 
-test('body files and multipart POST and PUT preserve filename and exact bytes', async () => {
+test('body files and multipart uploads preserve filename and exact bytes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'bctrl-cli-input-'));
   try {
     await mkdir(join(directory, 'data'));
@@ -140,28 +136,27 @@ test('body files and multipart POST and PUT preserve filename and exact bytes', 
     const bodyFile = join(directory, 'body.json');
     await writeFile(bodyFile, '{"name":"test"}');
     const body = setup();
-    await body.root.parseAsync(['spaces', 'create', '--body', `@${bodyFile}`], { from: 'user' });
+    await body.root.parseAsync(['subaccounts', 'create', '--body', `@${bodyFile}`], { from: 'user' });
     assert.deepEqual((body.calls[0].options as { body: unknown }).body, { name: 'test' });
-    for (const args of [ ['files', 'upload'], ['browsers', 'files', 'upload', 'browser', '--path', '/workspace/bytes.bin'] ]) {
-      const { root, calls } = setup();
-      await root.parseAsync([...args, '--file', file], { from: 'user' });
-      assert.equal(calls[0].method, args[0] === 'files' ? 'post' : 'put');
-      const form = (calls[0].options as { rawBody: FormData }).rawBody;
-      const part = form.get('file') as File;
-      assert.equal(part.name, 'bytes.bin');
-      assert.deepEqual(new Uint8Array(await part.arrayBuffer()), bytes);
-    }
+    const { root, calls } = setup();
+    await root.parseAsync(['files', 'create', '--file', file, '--fields', '{"name":"renamed.bin"}'], { from: 'user' });
+    assert.equal(calls[0].method, 'post');
+    const form = (calls[0].options as { rawBody: FormData }).rawBody;
+    const part = form.get('file') as File;
+    assert.equal(part.name, 'bytes.bin');
+    assert.equal(form.get('name'), 'renamed.bin');
+    assert.deepEqual(new Uint8Array(await part.arrayBuffer()), bytes);
     assert.deepEqual(new Uint8Array(await readFile(file)), bytes);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
 
-test('fetchStream retains POST and its JSON request while selecting binary output', async () => {
+test('binary reads select binary output', async () => {
   const { root, calls } = setup();
-  await root.parseAsync(['browsers', 'fetchStream', 'browser', '--body', '{"url":"https://example.com"}'], { from: 'user' });
-  assert.deepEqual(calls, [{ method: 'download', path: '/browsers/browser/fetch/stream', options: {
-    method: 'POST', headers, body: { url: 'https://example.com' },
+  await root.parseAsync(['browsers', 'fs', 'read', 'browser', '--path', '/tmp/a.txt'], { from: 'user' });
+  assert.deepEqual(calls, [{ method: 'download', path: '/browsers/browser/fs/content', options: {
+    method: 'GET', query: { path: '/tmp/a.txt' },
   } }]);
 });
 

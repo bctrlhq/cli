@@ -22,13 +22,12 @@ export type RequestOptions = {
   headers?: Record<string, string>;
   signal?: AbortSignal;
   idempotencyKey?: string;
-  actingSubaccountId?: string;
-  runtimeId?: string;
 };
 
 export type JsonRequestOptions = RequestOptions & {
   body?: unknown;
-  rawBody?: FormData;
+  /** A multipart form, or raw bytes sent as application/octet-stream. */
+  rawBody?: FormData | Uint8Array<ArrayBuffer>;
 };
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -61,7 +60,8 @@ async function requestJson<T>(
   }
 
   const headers = requestHeaders(config.activeToken.token, options, 'application/json');
-  let body: string | FormData | undefined = options?.rawBody;
+  let body: string | FormData | Uint8Array<ArrayBuffer> | undefined = options?.rawBody;
+  if (body instanceof Uint8Array) headers['content-type'] = 'application/octet-stream';
   if (options && 'body' in options && options.body !== undefined) {
     headers['content-type'] = 'application/json';
     body = JSON.stringify(options.body);
@@ -209,17 +209,16 @@ function requestHeaders(
   accept?: string
 ): Record<string, string> {
   for (const name of Object.keys(options?.headers ?? {})) {
-    if (!['bctrl-version', 'bctrl-space', 'bctrl-subaccount-id', 'idempotency-key', 'last-event-id', 'if-match'].includes(name.toLowerCase())) {
+    // The Go contract declares only these request headers; a key selects its
+    // organization or subaccount, so there are no scope or version headers.
+    if (!['idempotency-key', 'last-event-id', 'if-match'].includes(name.toLowerCase())) {
       throw new CliError(`Unsupported API header: ${name}`);
     }
   }
   const headers = new Headers(options?.headers);
-  if (!headers.has('BCTRL-Version')) headers.set('BCTRL-Version', '2026-10-03');
   if (accept) headers.set('accept', accept);
   headers.set('authorization', `Bearer ${token}`);
   headers.set('user-agent', 'BCTRL CLI');
-  if (options?.actingSubaccountId) headers.set('BCTRL-Subaccount-Id', options.actingSubaccountId);
-  if (options?.runtimeId) headers.set('BCTRL-Runtime-Id', options.runtimeId);
   if (options?.idempotencyKey) headers.set('Idempotency-Key', options.idempotencyKey);
   return Object.fromEntries(headers);
 }

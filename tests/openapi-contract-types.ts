@@ -30,10 +30,10 @@ type OpenApiJsonBody<OperationId extends keyof OpenApiOperations> =
 
 type CliOpenApiContractPairs = [
   Assert<Equal<CliOperationId, keyof typeof CLI_OPENAPI_ROUTES & keyof OpenApiOperations>>,
-  Assert<Equal<CliOperationQuery<'spaces.list'>, OpenApiQuery<'spaces.list'>>>,
-  Assert<Equal<CliOperationPathParams<'spaces.get'>, OpenApiPathParams<'spaces.get'>>>,
-  Assert<Equal<CliOperationJsonBody<'spaces.create'>, OpenApiJsonBody<'spaces.create'>>>,
-  Assert<Equal<CliOperationJsonBody<'spaces.update'>, OpenApiJsonBody<'spaces.update'>>>,
+  Assert<Equal<CliOperationQuery<'subaccounts.list'>, OpenApiQuery<'subaccounts.list'>>>,
+  Assert<Equal<CliOperationPathParams<'subaccounts.get'>, OpenApiPathParams<'subaccounts.get'>>>,
+  Assert<Equal<CliOperationJsonBody<'subaccounts.create'>, OpenApiJsonBody<'subaccounts.create'>>>,
+  Assert<Equal<CliOperationJsonBody<'subaccounts.update'>, OpenApiJsonBody<'subaccounts.update'>>>,
   Assert<Equal<CliOperationQuery<'browsers.list'>, OpenApiQuery<'browsers.list'>>>,
   Assert<Equal<CliOperationPathParams<'browsers.get'>, OpenApiPathParams<'browsers.get'>>>,
   Assert<Equal<CliOperationJsonBody<'browsers.create'>, OpenApiJsonBody<'browsers.create'>>>,

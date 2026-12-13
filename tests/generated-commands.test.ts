@@ -15,24 +15,25 @@ function command(calls: ApiCall[], response: unknown = { status: 'unknown' }) {
   return root;
 }
 
-test('generated Computer click forwards named Browser, body and replay key once', async () => {
+test('generated Computer actions forward the named Browser, body and replay key once', async () => {
   const calls: ApiCall[] = [];
-  await command(calls, { object: 'computer.result', status: 'unknown', eventId: 'evt_lost_click', data: null })
-    .parseAsync(['browsers', 'computer', 'click', 'checkout / europe', '--body', '{"coordinate":[12,34]}',
+  const actions = [{ type: 'click', x: 12, y: 34 }];
+  await command(calls, { status: 'unknown' })
+    .parseAsync(['browsers', 'computer', 'checkout / europe', '--body', JSON.stringify({ actions }),
       '--idempotency-key', 'click-once'], { from: 'user' });
-  assertApiCalls(calls, [{ method: 'post', path: '/browsers/checkout%20%2F%20europe/computer/click',
-    options: { body: { coordinate: [12, 34] }, headers: { 'Idempotency-Key': 'click-once' } } }]);
+  assertApiCalls(calls, [{ method: 'post', path: '/browsers/checkout%20%2F%20europe/computer',
+    options: { body: { actions }, headers: { 'Idempotency-Key': 'click-once' } } }]);
 });
 
-test('generated commands preserve named selectors, explicit JSON, headers and unknown outcomes', async () => {
+test('generated commands preserve named selectors, explicit JSON and the retry key', async () => {
   const calls: ApiCall[] = [];
   await command(calls).parseAsync(['browsers', 'create', '--body', '{"name":"checkout","location":"auto"}',
-    '--idempotency-key', 'retry-one', '--bctrl-space', 'team checkout'], { from: 'user' });
-  await command(calls).parseAsync(['browsers', 'get', 'checkout / europe', '--wait', '60'], { from: 'user' });
+    '--idempotency-key', 'retry-one'], { from: 'user' });
+  await command(calls).parseAsync(['browsers', 'get', 'checkout / europe', '--wait', '55'], { from: 'user' });
   assertApiCalls(calls, [
     { method: 'post', path: '/browsers', options: { body: { name: 'checkout', location: 'auto' },
-      headers: { 'Idempotency-Key': 'retry-one', 'BCTRL-Space': 'team checkout' } } },
-    { method: 'get', path: '/browsers/checkout%20%2F%20europe', options: { query: { wait: 60 } } },
+      headers: { 'Idempotency-Key': 'retry-one' } } },
+    { method: 'get', path: '/browsers/checkout%20%2F%20europe', options: { query: { wait: 55 } } },
   ]);
 });
 
@@ -40,8 +41,9 @@ test('schema validation rejects undeclared headers, body typos and invalid bound
   const calls: ApiCall[] = [];
   for (const args of [
     ['browsers', 'create', '--body', '{"locaton":"auto"}'],
-    ['browsers', 'get', 'br_1', '--wait', '61'],
-    ['browsers', 'get', 'br_1', '--headers', '{"Authorization":"steal"}'],
+    ['browsers', 'get', 'br_1', '--wait', '56'],
+    ['browsers', 'create', '--headers', '{"Authorization":"steal"}'],
+    ['browsers', 'computer', 'br_1', '--body', '{"actions":[{"type":"click","x":1}]}'],
   ]) await assert.rejects(command(calls).parseAsync(args, { from: 'user' }), /Invalid input/);
   assert.equal(calls.length, 0);
 });
@@ -52,10 +54,10 @@ test('multipart CLI transport uploads real file bytes without a JSON body', asyn
     const filename = path.join(directory, 'extension.crx');
     await writeFile(filename, Buffer.from([0, 1, 255]));
     const calls: ApiCall[] = [];
-    await command(calls).parseAsync(['browser', 'extensions', 'create', '--file', filename,
+    await command(calls).parseAsync(['files', 'create', '--file', filename,
       '--fields', '{"name":"testing"}'], { from: 'user' });
     assert.equal(calls[0]?.method, 'post');
-    assert.equal(calls[0]?.path, '/browser/extensions');
+    assert.equal(calls[0]?.path, '/files');
     const form = (calls[0]?.options as { rawBody: FormData }).rawBody;
     const blob = form.get('file') as File;
     assert.deepEqual(Buffer.from(await blob.arrayBuffer()), await readFile(filename));
@@ -66,31 +68,25 @@ test('multipart CLI transport uploads real file bytes without a JSON body', asyn
 
 test('stream operation selects the authenticated stream transport', async () => {
   const calls: ApiCall[] = [];
-  const run = 'run_u1234567890123456789012';
-  await command(calls).parseAsync(['runs', 'stream', run, '--last-event-id', 'evt_opaque'], { from: 'user' });
-  assertApiCalls(calls, [{ method: 'streamText', path: `/runs/${run}/stream`, options: {
-    headers: { 'Last-Event-ID': 'evt_opaque' }, signal: (calls[0].options as { signal: AbortSignal }).signal,
+  await command(calls).parseAsync(['browsers', 'processes', 'streamOutput', 'br_1', 'proc_1', '--cursor', 'c1'], { from: 'user' });
+  assertApiCalls(calls, [{ method: 'streamText', path: '/browsers/br_1/processes/proc_1/output/stream', options: {
+    query: { cursor: 'c1' }, signal: (calls[0].options as { signal: AbortSignal }).signal,
   } }]);
 });
 
-test('generated cap commands retain named Spaces and explicit zero or null USD limits', async () => {
+test('organization spending cap keeps an explicit zero or null limit', async () => {
   const calls: ApiCall[] = [];
-  await command(calls).parseAsync(['account', 'spendingCap', 'get'], { from: 'user' });
-  await command(calls).parseAsync(['account', 'spendingCap', 'update', '--body', '{"amount":0,"currency":"USD"}'], { from: 'user' });
-  await command(calls).parseAsync(['spaces', 'spendingCap', 'get', 'team checkout'], { from: 'user' });
-  await command(calls).parseAsync(['spaces', 'spendingCap', 'update', 'team checkout', '--body', '{"amount":null,"currency":"USD"}'], { from: 'user' });
+  await command(calls).parseAsync(['organization', 'update', '--body', '{"spendingCap":"0"}'], { from: 'user' });
+  await command(calls).parseAsync(['organization', 'update', '--body', '{"spendingCap":null}'], { from: 'user' });
   assertApiCalls(calls, [
-    { method: 'get', path: '/account/spending-cap', options: {} },
-    { method: 'patch', path: '/account/spending-cap', options: { body: { amount: 0, currency: 'USD' } } },
-    { method: 'get', path: '/spaces/team%20checkout/spending-cap', options: {} },
-    { method: 'patch', path: '/spaces/team%20checkout/spending-cap', options: { body: { amount: null, currency: 'USD' } } },
+    { method: 'patch', path: '/organization', options: { body: { spendingCap: '0' } } },
+    { method: 'patch', path: '/organization', options: { body: { spendingCap: null } } },
   ]);
 });
 
-
-test('generated webhook commands allow additive Event subscriptions', async () => {
+test('generated webhook commands send Event subscriptions', async () => {
   const calls: ApiCall[] = [];
-  const events = ['spending_cap.reached', 'task.awaiting_input', 'future.new_event'];
+  const events = ['task.waiting'];
   await command(calls).parseAsync(['webhooks', 'create', '--body', JSON.stringify({ url: 'https://example.test/events', events })], { from: 'user' });
   await command(calls).parseAsync(['webhooks', 'update', 'wh_fixture', '--body', JSON.stringify({ events })], { from: 'user' });
   assertApiCalls(calls, [{ method: 'post', path: '/webhooks', options: { body: { url: 'https://example.test/events', events } } },

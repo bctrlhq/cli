@@ -2,7 +2,7 @@
 
 `@bctrl/cli` — the `bctrl` command for managing BCTRL platform resources from scripts and AI agents.
 
-Translates CLI options/args into authenticated requests against the control-plane v1 REST API. Covers the annotated public operations for browsers, sandboxes, tasks, agents, conversations, spaces, files, secrets, tools, and account resources. Output supports JSON field projection, `--jq` filtering, and Handlebars `--template`.
+Translates CLI options/args into authenticated requests against the control-plane v1 REST API. Covers the public operations of the Go API contract: browsers, sandboxes, tasks, agents, conversations, tool calls, files, secrets, tools, subaccounts and organization resources. Output supports JSON field projection, `--jq` filtering, and Handlebars `--template`.
 
 ## Key entry points
 
@@ -23,8 +23,8 @@ Run application commands in Linux containers: `pnpm typecheck`, `pnpm typecheck:
 
 ## Gotchas
 
-- Regenerate contracts from the backend with `BCTRL_CLI_DIR` pointing at this checkout: `generate:annotated-clients`, `generate:cli-contracts`, and `generate:cli-help`. Workspace packages are TypeScript source. Verify with the backend's `check:cli-contracts`.
+- Regenerate `src/generated/` from the Go repository with `BCTRL_CLI_DIR` pointing at this checkout: `node scripts/generate/cli-contracts.mjs` (it reads `backend/api/openapi.yaml`); `--check` fails on a stale file. Never edit generated files by hand.
 - The reference generator accepts `PLATFORM_DOCS_DIR`; use an isolated docs copy when preparing generated references for manual review.
 - Auth file path precedence: `BCTRL_AUTH_FILE` > `BCTRL_CONFIG_DIR` > `$XDG_CONFIG_HOME/bctrl` > `~/.config/bctrl`; env `BCTRL_API_KEY`/token beats the stored file (CI-friendly).
 - Field projection and `--jq` are client-side. Streams have a 60-second default deadline and optional event limit; closing an iterator cancels the HTTP reader.
-- Requests pin `BCTRL-Version: 2026-10-03`; destructive operations require `--yes`. Query flags that overlap scope headers use a `query-` prefix.
+- The Go API has no version or scope headers: a key selects its organization or subaccount. Destructive operations require `--yes`. Query flags that overlap a reserved flag use a `query-` prefix.

@@ -29,7 +29,7 @@ test('installed npm tarball exercises current HTTP requests, binary data, auth, 
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.on('close', () => { streamClosed = true; });
       res.write(': heartbeat\n\ndata: one\n\ndata: two\n\n');
-    } else if (req.url?.includes('/fetch/stream')) {
+    } else if (req.method === 'GET' && req.url?.includes('/fs/content')) {
       res.writeHead(200, { 'content-type': 'application/octet-stream' });
       res.end(binary);
     } else if (req.url?.startsWith('/v1/auth/whoami')) {
@@ -70,43 +70,39 @@ test('installed npm tarball exercises current HTTP requests, binary data, auth, 
       assert.match(help.stdout, /tasks/);
       assert.equal((await run(['version'])).stdout, 'bctrl version 0.2.0\n');
       const manifest = JSON.parse(await readFile(join(consumer, 'node_modules/@bctrl/cli/dist/generated/commands.json'), 'utf8'));
-      assert.equal(manifest.length, 198);
+      assert.equal(manifest.length, JSON.parse(await readFile('src/generated/commands.json', 'utf8')).length);
       const anonymous = await run(['auth', 'status', '--jq', '.authenticated'], { BCTRL_API_KEY: '' });
       assert.equal(anonymous.stdout, 'false\n');
     });
 
-    await t.test('browser startup carries current selectors, retry key, body, and dated version', async () => {
-      await run(['browsers', 'create', '--body', '{"recording":true}', '--wait', '60', '--space', 'my-space', '--subaccount-id', 'sub_test', '--idempotency-key', 'package-create']);
+    await t.test('browser startup carries the wait, retry key and body, and no scope headers', async () => {
+      await run(['browsers', 'create', '--body', '{"recording":true}', '--wait', '30', '--idempotency-key', 'package-create']);
       const request = requests.at(-1)!;
       assert.equal(request.method, 'POST');
-      assert.equal(request.url, '/v1/browsers?wait=60');
+      assert.equal(request.url, '/v1/browsers?wait=30');
       assert.deepEqual(JSON.parse(request.body.toString()), { recording: true });
-      assert.equal(request.headers['bctrl-version'], '2026-10-03');
-      assert.equal(request.headers['bctrl-space'], 'my-space');
-      assert.equal(request.headers['bctrl-subaccount-id'], 'sub_test');
+      assert.equal(request.headers['bctrl-version'], undefined);
+      assert.equal(request.headers['bctrl-space'], undefined);
       assert.equal(request.headers['idempotency-key'], 'package-create');
       assert.equal(request.headers.authorization, 'Bearer package-test-key');
     });
 
-    await t.test('PUT browser uploads contain a multipart file with exact bytes', async () => {
+    await t.test('browser file writes send the exact bytes as application/octet-stream', async () => {
       const file = join(consumer, 'input.bin');
       await writeFile(file, binary);
-      await run(['browsers', 'files', 'upload', 'browser', '--path', '/workspace/input.bin', '--file', file]);
+      await run(['browsers', 'fs', 'write', 'browser', '--path', '/workspace/input.bin', '--file', file]);
       const request = requests.at(-1)!;
       assert.equal(request.method, 'PUT');
       assert.equal(new URL(request.url, env.BCTRL_API_URL).searchParams.get('path'), '/workspace/input.bin');
-      const form = await new Response(new Uint8Array(request.body), { headers: { 'content-type': String(request.headers['content-type']) } }).formData();
-      const part = form.get('file') as File;
-      assert.equal(part.name, 'input.bin');
-      assert.deepEqual(Buffer.from(await part.arrayBuffer()), binary);
+      assert.equal(request.headers['content-type'], 'application/octet-stream');
+      assert.deepEqual(request.body, binary);
     });
 
-    await t.test('POST binary responses reach the destination file without JSON decoding', async () => {
+    await t.test('binary responses reach the destination file without JSON decoding', async () => {
       const out = join(consumer, 'result.bin');
-      await run(['browsers', 'fetchStream', 'browser', '--body', '{"url":"https://example.com"}', '--out', out]);
+      await run(['browsers', 'fs', 'read', 'browser', '--path', '/workspace/input.bin', '--out', out]);
       const request = requests.at(-1)!;
-      assert.equal(request.method, 'POST');
-      assert.deepEqual(JSON.parse(request.body.toString()), { url: 'https://example.com' });
+      assert.equal(request.method, 'GET');
       assert.deepEqual(await readFile(out), binary);
     });
 
@@ -132,16 +128,16 @@ test('installed npm tarball exercises current HTTP requests, binary data, auth, 
 
     await t.test('authenticated redirects fail without forwarding credentials', async () => {
       const start = requests.length;
-      await assert.rejects(run(['auth', 'whoami'], { BCTRL_API_URL: `${env.BCTRL_API_URL}/redirect` }), /fetch failed/);
+      await assert.rejects(run(['me', 'get'], { BCTRL_API_URL: `${env.BCTRL_API_URL}/redirect` }), /fetch failed/);
       assert.equal(requests.length, start + 1);
-      assert.equal(requests.at(-1)!.url, '/v1/redirect/auth/whoami');
+      assert.equal(requests.at(-1)!.url, '/v1/redirect/me');
     });
 
     await t.test('invalid requests and missing destructive confirmation do not reach the server', async () => {
       const before = requests.length;
       await assert.rejects(run(['browsers', 'delete', 'browser']), /--yes/);
-      await assert.rejects(run(['browsers', 'create', '--body', '{}', '--wait', '61']), /Invalid input/);
-      await assert.rejects(run(['auth', 'whoami', '--headers', '{"Authorization":"override"}']), /Invalid input/);
+      await assert.rejects(run(['browsers', 'create', '--body', '{}', '--wait', '56']), /Invalid input/);
+      await assert.rejects(run(['browsers', 'create', '--headers', '{"Authorization":"override"}']), /Invalid input/);
       assert.equal(requests.length, before);
       await run(['browsers', 'delete', 'browser', '--yes']);
       assert.equal(requests.at(-1)!.method, 'DELETE');

@@ -8,22 +8,75 @@ import { createRootCommand } from '../src/root.js';
 import { createMemoryIO } from './helpers/io.js';
 import { createMockApiClient, createTestFactory, type ApiCall } from './helpers/factory.js';
 
-test('create --open waits for the created browser live view and opens its URL', async () => {
+const SESSION = 'ses_u1234567890123456789012';
+const VIEW_URL = 'https://view.bctrl.ai/v/view_u1#token=secret-fragment';
+
+function openSetup(created: unknown, view: unknown = { id: 'view_u1', url: VIEW_URL }) {
   const calls: ApiCall[] = [];
   const io = createMemoryIO();
   const opened: string[] = [];
-  const client = createMockApiClient(calls, { id: 'br_created', status: 'active', currentRun: { status: 'starting' } });
-  client.get = async <T>(url: string): Promise<T> => {
-    calls.push({ method: 'get', path: url });
-    return { id: 'br_created', currentRun: { status: 'active', connections: { liveViewUrl: 'https://live.example/browser' } } } as T;
+  const client = createMockApiClient(calls, created);
+  client.post = async <T>(url: string, options?: unknown): Promise<T> => {
+    calls.push({ method: 'post', path: url, options });
+    if (url === '/views') {
+      if (view instanceof Error) throw view;
+      return view as T;
+    }
+    return created as T;
   };
   const factory = { ...createTestFactory({ io, apiClient: client }), openUrl: async (url: string) => { opened.push(url); } };
-  await createRootCommand(factory).parseAsync(['browsers', 'create', '--location', 'auto', '--open'], { from: 'user' });
-  assertApiCalls(calls, [
-    { method: 'post', path: '/browsers', options: { body: { location: 'auto' } } },
-    { method: 'get', path: '/browsers/br_created' },
-  ]);
-  assert.deepEqual(opened, ['https://live.example/browser']);
+  const run = () => createRootCommand(factory).parseAsync(['browsers', 'create', '--location', 'auto', '--open'], { from: 'user' });
+  return { calls, io, opened, run };
+}
+
+for (const action of ['started', 'joined'] as const) {
+  test(`create --open opens a read-only View of the ${action} Session, keeping the link fragment`, async () => {
+    const { calls, io, opened, run } = openSetup({ id: 'br_created', status: 'running', sessionId: SESSION, sessionAction: action });
+    await run();
+    // Only the create and one View: no polling by Browser ID, no takeover.
+    assertApiCalls(calls, [
+      { method: 'post', path: '/browsers', options: { body: { location: 'auto' } } },
+      { method: 'post', path: '/views', options: { body: { sessionId: SESSION } } },
+    ]);
+    assert.deepEqual(opened, [VIEW_URL]);
+    assert.match(io.stderr(), new RegExp(`read-only View of Session ${SESSION} \\(${action}\\) of Browser br_created`));
+  });
+}
+
+test('create --open issues no link when the response names no acquired Session', async () => {
+  for (const created of [
+    { id: 'br_created', status: 'failed', sessionId: null },
+    // A Session without sessionAction is not proven to be this create's: it
+    // may be a replacement start, so it is never adopted.
+    { id: 'br_created', status: 'running', sessionId: SESSION },
+  ]) {
+    const { calls, opened, run } = openSetup(created);
+    await assert.rejects(run(), (error: Error) => {
+      assert.match(error.message, /Browser br_created was created, but the response names no Session it acquired/);
+      return true;
+    });
+    assert.deepEqual(calls.map((call) => call.path), ['/browsers']);
+    assert.deepEqual(opened, []);
+  }
+});
+
+test('create --open reports a refused View with the Browser and Session, and opens nothing', async () => {
+  const { calls, opened, run } = openSetup(
+    { id: 'br_created', status: 'running', sessionId: SESSION, sessionAction: 'started' },
+    new Error('session_ended: the Session has ended'),
+  );
+  await assert.rejects(run(), (error: Error) => {
+    assert.match(error.message, new RegExp(`Browser br_created \\(Session ${SESSION}, started\\): the View link was not issued: session_ended`));
+    return true;
+  });
+  assert.deepEqual(calls.map((call) => call.path), ['/browsers', '/views']);
+  assert.deepEqual(opened, []);
+});
+
+test('create --open refuses a View response without a link', async () => {
+  const { opened, run } = openSetup({ id: 'br_created', status: 'running', sessionId: SESSION, sessionAction: 'started' }, { id: 'view_u1', url: null });
+  await assert.rejects(run(), /carried no link/);
+  assert.deepEqual(opened, []);
 });
 
 test('MCP installers preserve other servers and use the target HTTP configuration', async () => {

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import type { Factory } from '../factory.js';
 import type { JsonRequestOptions } from '../api/client.js';
 import { CliError } from '../runtime/errors.js';
-import { API_OPERATIONS, multipartOperation, operationPath, type ApiOperation } from './shared/catalog.js';
+import { API_OPERATIONS, binaryUploadOperation, multipartOperation, operationPath, type ApiOperation } from './shared/catalog.js';
 import { buildRequestInput, queryFlag } from './shared/request-input.js';
 import { addOutputFlags, outputData } from './shared/output.js';
 import { addCliOperationHelp } from './shared/help.js';
@@ -46,23 +46,18 @@ function addRequestFlags(command: Command, operation: ApiOperation): void {
       command.option(`--${queryFlag(name)} <value>`, `Query parameter ${name}`);
     }
   }
-  command.option('--headers <json>', 'API headers: inline JSON, @file, or - for stdin')
-    .option('--api-version <date>', 'Dated API contract (default: 2026-10-03)')
-    .option('--space <id-or-name>', 'Select an authorized Space (BCTRL-Space)')
-    .option('--subaccount-id <id>', 'Effective subaccount context (BCTRL-Subaccount-Id)');
-  command.option('--bctrl-space <id-or-name>', 'Alias for --space')
-    .option('--bctrl-subaccount-id <id>', 'Alias for --subaccount-id');
+  if (properties.headers) command.option('--headers <json>', 'API headers: inline JSON, @file, or - for stdin');
   if (properties.headers?.properties?.['Idempotency-Key']) {
     command.option('--idempotency-key <key>', 'Retry key for this operation');
   }
   if (properties.headers?.properties?.['If-Match']) command.option('--if-match <version>', 'Require the current resource version');
   if (properties.headers?.properties?.['Last-Event-ID']) command.option('--last-event-id <id>', 'Resume the event stream after this event');
-  if (operation.operationId === 'browsers.create') command.option('--open', 'Open the browser live view when ready');
+  if (operation.operationId === 'browsers.create') command.option('--open', 'Open a read-only View of the started Session');
   for (const field of bodyFlags(operation)) {
     if (!command.options.some((option) => option.long === `--${field.flag}`)) command.option(`--${field.flag} <value>`, `Body field ${field.name}`);
   }
   if (properties.body) command.option('--body <json>', 'Request body: inline JSON, @file, or - for stdin');
-  if (multipartOperation(operation)) {
+  if (multipartOperation(operation) || binaryUploadOperation(operation)) {
     command.option('--file <path>', 'Upload a local file, or - for binary stdin');
     if (properties.fields) command.option('--fields <json>', 'Multipart fields: inline JSON, @file, or - for stdin');
   }
@@ -86,11 +81,12 @@ async function executeOperation(
   if (options.fields !== undefined && options.file === undefined) throw new CliError('--fields requires --file');
   const input = await buildRequestInput(operation, args, options, factory.io);
   const request: JsonRequestOptions = {
-    headers: input.headers as Record<string, string>,
+    ...(input.headers ? { headers: input.headers as Record<string, string> } : {}),
     ...(input.query ? { query: input.query as JsonRequestOptions['query'] } : {}),
     ...(input.body !== undefined ? { body: input.body } : {}),
   };
-  if (multipartOperation(operation) && options.body === undefined) {
+  const upload = multipartOperation(operation) || binaryUploadOperation(operation);
+  if (upload && options.body === undefined) {
     if (typeof options.file !== 'string') throw new CliError('This upload requires --file <path>');
     const file = options.file;
     let bytes: Buffer;
@@ -101,10 +97,14 @@ async function executeOperation(
     } else {
       bytes = await readFile(file);
     }
-    const form = new FormData();
-    form.set('file', new Blob([new Uint8Array(bytes)]), file === '-' ? 'stdin' : basename(file));
-    for (const [key, value] of Object.entries((input.fields ?? {}) as Record<string, string>)) form.set(key, value);
-    request.rawBody = form;
+    if (multipartOperation(operation)) {
+      const form = new FormData();
+      form.set('file', new Blob([new Uint8Array(bytes)]), file === '-' ? 'stdin' : basename(file));
+      for (const [key, value] of Object.entries((input.fields ?? {}) as Record<string, string>)) form.set(key, value);
+      request.rawBody = form;
+    } else {
+      request.rawBody = new Uint8Array(bytes);
+    }
   }
   const path = operationPath(operation, input);
   const client = await factory.apiClient();

@@ -19,7 +19,7 @@ const identity = {
 };
 const config = { apiBaseUrl: 'https://api.example/v1/', activeToken: { token: 'key', source: 'BCTRL_API_KEY' as const }, storedAuth: null };
 
-test('request transport preserves scoped headers, repeated query values, false, zero, and PUT body', async (t) => {
+test('request transport sends declared headers only, repeated query values, false, zero, and PUT body', async (t) => {
   const previous = globalThis.fetch;
   t.after(() => { globalThis.fetch = previous; });
   globalThis.fetch = async (url, init) => {
@@ -33,17 +33,30 @@ test('request transport preserves scoped headers, repeated query values, false, 
     assert.equal(init?.redirect, 'error');
     const headers = new Headers(init?.headers);
     assert.equal(headers.get('authorization'), 'Bearer key');
-    assert.equal(headers.get('BCTRL-Version'), '2026-10-01');
-    assert.equal(headers.get('BCTRL-Space'), 'my-space');
-    assert.equal(headers.get('BCTRL-Subaccount-Id'), 'sub_test');
+    // The Go API has no version or scope headers.
+    assert.equal(headers.get('BCTRL-Version'), null);
     assert.equal(headers.get('Idempotency-Key'), 'request-1');
     assert.equal(headers.get('If-Match'), '1');
     return Response.json({ ok: true });
   };
   await createBctrlApiClient(config).put('/resource', {
     query: { ids: ['a', 'b'], active: false, limit: 0 }, body: { value: false },
-    headers: { 'bctrl-version': '2026-10-01', 'BCTRL-Space': 'my-space', 'BCTRL-Subaccount-Id': 'sub_test', 'Idempotency-Key': 'request-1', 'If-Match': '1' },
+    headers: { 'Idempotency-Key': 'request-1', 'If-Match': '1' },
   });
+  await assert.rejects(createBctrlApiClient(config).get('/resource', { headers: { 'BCTRL-Space': 'my-space' } }), /Unsupported API header/);
+});
+
+test('raw byte bodies are sent as application/octet-stream', async (t) => {
+  const previous = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previous; });
+  const bytes = new Uint8Array([0, 128, 255]);
+  globalThis.fetch = async (_url, init) => {
+    assert.equal(init?.method, 'PUT');
+    assert.equal(new Headers(init?.headers).get('content-type'), 'application/octet-stream');
+    assert.deepEqual(new Uint8Array(init?.body as Uint8Array), bytes);
+    return Response.json({ ok: true });
+  };
+  await createBctrlApiClient(config).put('/browsers/br_1/fs/content', { query: { path: '/a.bin' }, rawBody: bytes });
 });
 
 test('binary POST responses preserve request bodies and bytes', async (t) => {

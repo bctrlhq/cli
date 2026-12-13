@@ -29,8 +29,6 @@ export type OperationRequestInput<OperationId extends CliOperationId> =
     OperationQueryInput<OperationId> &
     OperationBodyInput<OperationId> & {
       idempotencyKey?: string;
-      actingSubaccountId?: string;
-      runtimeId?: string;
       /** Extra request headers, for example `If-Match`. */
       headers?: Record<string, string>;
       output?: OutputFlags;
@@ -54,14 +52,12 @@ export function operationPath<OperationId extends CliOperationId>(
   operationId: OperationId,
   pathParams?: CliOperationPathParams<OperationId>
 ): string {
-  const route: { path: string; wildcard?: string } = CLI_OPENAPI_ROUTES[operationId];
+  const route: { path: string } = CLI_OPENAPI_ROUTES[operationId];
   return route.path.replace(/\{([^}]+)\}/g, (_match, key: string) => {
     const value = (pathParams as Record<string, string | number | boolean> | undefined)?.[key];
     if (value === undefined) {
       throw new Error(`Missing path parameter "${key}" for ${operationId}`);
     }
-    // A wildcard parameter (a Secret path) keeps its slashes; each segment is encoded.
-    if (key === route.wildcard) return String(value).split('/').map(encodeURIComponent).join('/');
     return encodeURIComponent(String(value));
   });
 }
@@ -78,9 +74,7 @@ export async function requestOperation<OperationId extends CliOperationId>(
     ...('query' in input && input.query !== undefined ? { query: input.query } : {}),
     ...('body' in input && input.body !== undefined ? { body: input.body } : {}),
     ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
-    ...(input.actingSubaccountId ? { actingSubaccountId: input.actingSubaccountId } : {}),
-    ...(input.runtimeId ? { runtimeId: input.runtimeId } : {}),
-    headers: { 'BCTRL-Version': '2026-10-03', ...input.headers },
+    ...(input.headers ? { headers: input.headers } : {}),
   };
   const options = Object.keys(requestOptions).length > 0 ? requestOptions : undefined;
   return client[route.method](path, options);

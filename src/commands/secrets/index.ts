@@ -15,18 +15,16 @@ export function registerSecretConveniences(root: Command, factory: Factory): voi
   secrets.addCommand(addOutputFlags(new Command('import')
     .description('Create a value Secret for each KEY=VALUE in a .env file')
     .argument('<file>', '.env file, or - for stdin')
-    .requiredOption('--prefix <prefix>', 'Secret path prefix')
-    .option('--subaccount-id <id>', 'Act as this subaccount'))
+    .requiredOption('--prefix <prefix>', 'Secret name prefix'))
     .action(async (file: string, options: Record<string, unknown> & OutputFlags) => {
       const prefix = String(options.prefix).replace(/\/+$/, '');
       const entries = parseDotenv(file === '-' ? await readStream(factory.io.in) : await readText(file));
       if (!entries.length) throw new CliError('No KEY=VALUE lines in the input');
-      const stored: { id: string; path: string; version: number }[] = [];
+      const stored: { id: string; name: string }[] = [];
       for (const [key, value] of entries) {
         stored.push(await requestOperation(factory, 'secrets.create', {
-          body: { path: prefix + '/' + key, type: 'value', value } as CliOperationJsonBody<'secrets.create'>,
-          actingSubaccountId: optionString(options, 'subaccountId'),
-        }) as { id: string; path: string; version: number });
+          body: { name: prefix + '/' + key, type: 'value', value } satisfies CliOperationJsonBody<'secrets.create'>,
+        }) as { id: string; name: string });
       }
       factory.io.writeErr('Imported ' + stored.length + ' secrets under ' + prefix + '/\n');
       if (outputFlags(options).json !== undefined) factory.io.writeOut(JSON.stringify(stored) + '\n');
@@ -48,13 +46,11 @@ export type ChildSpawner = (
 export function createSecretsRunCommand(factory: Factory, spawnChild: ChildSpawner = nodeSpawn): Command {
   return new Command('run')
     .description('Run a command with Secrets in its environment')
-    .requiredOption('--secrets <prefix>', 'Path prefix whose Secrets become environment variables')
-    .option('--subaccount-id <id>', 'Act as this subaccount')
+    .requiredOption('--secrets <prefix>', 'Name prefix whose Secrets become environment variables')
     .argument('<command...>', 'The command to run, after --')
     .action(async (argv: string[], options: Record<string, unknown>) => {
       const prefix = String(options.secrets).replace(/\/+$/, '');
-      const actingSubaccountId = optionString(options, 'subaccountId');
-      const env = await revealEnvironment(factory, prefix, actingSubaccountId);
+      const env = await revealEnvironment(factory, prefix);
       const [program, ...args] = argv;
       if (!program) throw new CliError('Give the command to run after --');
       const code = await new Promise<number>((resolve, reject) => {
@@ -74,25 +70,18 @@ export function envName(relativePath: string): string {
   return relativePath.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
 }
 
-async function revealEnvironment(
-  factory: Factory,
-  prefix: string,
-  actingSubaccountId: string | undefined
-): Promise<Record<string, string>> {
+async function revealEnvironment(factory: Factory, prefix: string): Promise<Record<string, string>> {
   const env: Record<string, string> = {};
   let cursor: string | undefined;
   do {
     const page = (await requestOperation(factory, 'secrets.list', {
-      query: { prefix: `${prefix}/`, limit: 200, ...(cursor ? { cursor } : {}) } as CliOperationQuery<'secrets.list'>,
-      actingSubaccountId,
-    })) as { data: { id: string; path: string; type: 'login' | 'value' }[]; nextCursor: string | null };
+      query: { prefix: `${prefix}/`, limit: 200, ...(cursor ? { cursor } : {}) } satisfies CliOperationQuery<'secrets.list'>,
+    })) as { data: { id: string; name: string; type: 'login' | 'value' }[]; nextCursor: string | null };
     for (const secret of page.data) {
       const revealed = (await requestOperation(factory, 'secrets.reveal', {
         pathParams: { secret: secret.id },
-        body: {} as CliOperationJsonBody<'secrets.reveal'>,
-        actingSubaccountId,
       })) as { username: string | null; password?: string; value?: string };
-      const name = envName(secret.path.slice(prefix.length + 1));
+      const name = envName(secret.name.slice(prefix.length + 1));
       if (secret.type === 'value') {
         if (revealed.value !== undefined) env[name] = revealed.value;
       } else {
@@ -125,15 +114,6 @@ export function parseDotenv(text: string): [string, string][] {
     entries.push([match[1]!, value]);
   }
   return entries;
-}
-
-function ifMatch(options: Record<string, unknown>): { headers?: Record<string, string> } {
-  const version = optionString(options, 'ifMatch');
-  return version ? { headers: { 'If-Match': `"${version}"` } } : {};
-}
-
-function trimNewline(text: string): string {
-  return text.replace(/\r?\n$/, '');
 }
 
 async function readStream(stream: Readable): Promise<string> {
