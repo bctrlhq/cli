@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import type { Factory } from '../factory.js';
 import type { JsonRequestOptions } from '../api/client.js';
 import { CliError } from '../runtime/errors.js';
-import { API_OPERATIONS, binaryUploadOperation, multipartOperation, operationPath, type ApiOperation } from './shared/catalog.js';
+import { API_OPERATIONS, binaryUploadOperation, formQuery, multipartOperation, operationPath, type ApiOperation } from './shared/catalog.js';
 import { buildRequestInput, queryFlag } from './shared/request-input.js';
 import { addOutputFlags, outputData } from './shared/output.js';
 import { addCliOperationHelp } from './shared/help.js';
@@ -82,7 +82,7 @@ async function executeOperation(
   const input = await buildRequestInput(operation, args, options, factory.io);
   const request: JsonRequestOptions = {
     ...(input.headers ? { headers: input.headers as Record<string, string> } : {}),
-    ...(input.query ? { query: input.query as JsonRequestOptions['query'] } : {}),
+    ...(input.query ? { query: formQuery(operation.operationId, input.query) } : {}),
     ...(input.body !== undefined ? { body: input.body } : {}),
   };
   const upload = multipartOperation(operation) || binaryUploadOperation(operation);

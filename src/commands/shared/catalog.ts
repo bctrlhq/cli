@@ -1,6 +1,8 @@
 import commands from '../../generated/commands.json' with { type: 'json' };
 import type { CliOperationId } from '../../openapi.js';
-import type { HttpMethod } from '../../api/client.js';
+import type { HttpMethod, RequestOptions } from '../../api/client.js';
+
+type RequestQuery = NonNullable<RequestOptions['query']>;
 import { CLI_OPENAPI_ROUTES } from '../../generated/openapi-routes.js';
 
 export type Schema = {
@@ -31,6 +33,20 @@ export function multipartOperation(operation: ApiOperation): boolean {
 /** An operation whose request body is the raw bytes of one file. */
 export function binaryUploadOperation(operation: ApiOperation): boolean {
   return operation.requestContentTypes.includes('application/octet-stream');
+}
+
+/**
+ * The query as the API reads it: an array the contract declares
+ * explode: false is one comma-separated value; other arrays repeat their key.
+ */
+export function formQuery(operationId: CliOperationId, query: object): RequestQuery {
+  const route = CLI_OPENAPI_ROUTES[operationId] as { commaQuery?: readonly string[] };
+  const out = { ...query } as RequestQuery;
+  for (const name of route.commaQuery ?? []) {
+    const value = out[name];
+    if (Array.isArray(value)) out[name] = value.map(String).join(',');
+  }
+  return out;
 }
 
 export function operationPath(operation: ApiOperation, input: Record<string, unknown>): string {

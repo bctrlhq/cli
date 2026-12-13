@@ -1,4 +1,5 @@
 import { CLI_OPENAPI_ROUTES } from '../../generated/openapi-routes.js';
+import { formQuery } from './catalog.js';
 import type { CliOperationId, CliOperationJsonBody, CliOperationPathParams, CliOperationQuery } from '../../openapi.js';
 import type { BctrlApiClient } from '../../api/client.js';
 import type { IOStreams } from '../../io/streams.js';
@@ -71,7 +72,7 @@ export async function requestOperation<OperationId extends CliOperationId>(
   const client = await deps.apiClient();
   const path = operationPath(operationId, input.pathParams as CliOperationPathParams<OperationId>);
   const requestOptions = {
-    ...('query' in input && input.query !== undefined ? { query: input.query } : {}),
+    ...('query' in input && input.query !== undefined ? { query: formQuery(operationId, input.query) } : {}),
     ...('body' in input && input.body !== undefined ? { body: input.body } : {}),
     ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
     ...(input.headers ? { headers: input.headers } : {}),

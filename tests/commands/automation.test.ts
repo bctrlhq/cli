@@ -97,3 +97,11 @@ test('browser commands expose the resource lifecycle and guarded stop', async ()
   assert.equal(options[5]?.headers?.['Idempotency-Key'], 'stop-1');
   assert.deepEqual(options[6]?.query, { runtimeId: 'br_1', status: 'stopped' });
 });
+
+test('event filters the contract declares explode: false go as one comma-separated value', async () => {
+  const calls: ApiCall[] = [];
+  await buildCommand(calls).parseAsync(['events', 'list', '--category', '["page","agent"]', '--task-id', 'task_1'], { from: 'user' });
+  const query = (calls[0]?.options as { query?: Record<string, unknown> } | undefined)?.query;
+  assert.equal(query?.category, 'page,agent');
+  assert.equal(query?.taskId, 'task_1');
+});
